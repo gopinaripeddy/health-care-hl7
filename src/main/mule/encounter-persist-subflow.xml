@@ -1,0 +1,322 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core     http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/db       http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+        http://www.mulesoft.org/schema/mule/ee/core  http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!-- =========================================================
+         A01 Admit Subflow
+         Creates a new OPEN encounter for the patient.
+         Checks for duplicate OPEN encounter first.
+         Sets vars.encounterId
+         ========================================================= -->
+    <sub-flow name="admit-subflow"
+              doc:id="admit-subflow-001">
+
+        <!-- Check for existing OPEN encounter -->
+        <db:select
+            doc:name="Check_Open_Encounter"
+            doc:id="db-check-open-enc-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT encounter_id
+                FROM   patient_encounters
+                WHERE  patient_key     = :patientKey
+                  AND  encounter_status = 'OPEN'
+                ORDER BY admit_datetime DESC
+                LIMIT 1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ patientKey: vars.patientKey }]]]></db:input-parameters>
+        </db:select>
+
+        <choice
+            doc:name="Open_Encounter_Exists_Router"
+            doc:id="open-enc-exists-router-001">
+
+            <!-- No open encounter - create new one -->
+            <when expression="#[sizeOf(payload) == 0]"
+                  doc:name="No_Open_Encounter">
+
+                <!-- Generate encounter_id: ENC-YYYY-NNNNNNN -->
+                <set-variable
+                    variableName="encounterId"
+                    value='#["ENC-" ++ (now() as String {format: "yyyy"}) ++ "-" ++ (uuid() replace "-" with "") as String]'
+                    doc:name="Generate_Encounter_Id"
+                    doc:id="gen-encounter-id-001"/>
+
+                <db:insert
+                    doc:name="Insert_Admission_Encounter"
+                    doc:id="db-insert-encounter-001"
+                    config-ref="Healthcare_DB_Config">
+                    <db:sql><![CDATA[
+                        INSERT INTO patient_encounters (
+                            encounter_id, patient_key, account_number, patient_class,
+                            facility, ward, room, bed,
+                            attending_doctor, service_specialty,
+                            admit_datetime, discharge_datetime, encounter_status
+                        ) VALUES (
+                            :encounterId, :patientKey,
+                            NULLIF(:accountNumber, ''),
+                            :patientClass,
+                            NULLIF(:facility, ''), NULLIF(:ward, ''),
+                            NULLIF(:room, ''), NULLIF(:bed, ''),
+                            NULLIF(:attendingDoctor, ''), NULLIF(:serviceSpecialty, ''),
+                            NULLIF(STR_TO_DATE(:admitDatetime, '%Y%m%d%H%i%s'), '0000-00-00 00:00:00'),
+                            NULL, 'OPEN'
+                        )
+                    ]]></db:sql>
+                    <db:input-parameters><![CDATA[#[{
+                        encounterId:      vars.encounterId,
+                        patientKey:       vars.patientKey,
+                        accountNumber:    vars.parsedHL7.accountNumber,
+                        patientClass:     vars.parsedHL7.patientClass,
+                        facility:         vars.parsedHL7.assignedLocation.facility,
+                        ward:             vars.parsedHL7.assignedLocation.ward,
+                        room:             vars.parsedHL7.assignedLocation.room,
+                        bed:              vars.parsedHL7.assignedLocation.bed,
+                        attendingDoctor:  vars.parsedHL7.attendingDoctorId,
+                        serviceSpecialty: vars.parsedHL7.serviceSpecialty,
+                        admitDatetime:    vars.parsedHL7.admitDateTime
+                    }]]]></db:input-parameters>
+                </db:insert>
+
+                <logger
+                    level="INFO"
+                    doc:name="Log_Encounter_Created"
+                    doc:id="log-enc-created-001"
+                    message='#["ENCOUNTER_CREATED encounterId=" ++ vars.encounterId ++ " patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+
+            </when>
+
+            <!-- Open encounter already exists -->
+            <otherwise doc:name="Open_Encounter_Already_Exists">
+                <set-variable
+                    variableName="encounterId"
+                    value="#[payload[0].encounter_id]"
+                    doc:name="Set_Existing_Encounter_Id"
+                    doc:id="set-existing-enc-id-001"/>
+                <logger
+                    level="WARN"
+                    doc:name="Log_Open_Encounter_Exists"
+                    doc:id="log-open-enc-exists-001"
+                    message='#["OPEN_ENCOUNTER_EXISTS encounterId=" ++ vars.encounterId ++ " patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+            </otherwise>
+
+        </choice>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         A02 Transfer Subflow
+         Updates encounter location from PV1-3.
+         ========================================================= -->
+    <sub-flow name="transfer-subflow"
+              doc:id="transfer-subflow-001">
+
+        <!-- Find open encounter -->
+        <db:select
+            doc:name="Find_Open_Encounter_For_Transfer"
+            doc:id="db-find-enc-transfer-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT encounter_id
+                FROM   patient_encounters
+                WHERE  patient_key     = :patientKey
+                  AND  encounter_status = 'OPEN'
+                ORDER BY admit_datetime DESC
+                LIMIT 1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ patientKey: vars.patientKey }]]]></db:input-parameters>
+        </db:select>
+
+        <choice
+            doc:name="Transfer_Encounter_Router"
+            doc:id="transfer-enc-router-001">
+
+            <when expression="#[sizeOf(payload) > 0]"
+                  doc:name="Open_Encounter_Found">
+
+                <set-variable
+                    variableName="encounterId"
+                    value="#[payload[0].encounter_id]"
+                    doc:name="Set_Encounter_Id_For_Transfer"
+                    doc:id="set-enc-id-transfer-001"/>
+
+                <db:update
+                    doc:name="Update_Encounter_Location"
+                    doc:id="db-update-location-001"
+                    config-ref="Healthcare_DB_Config">
+                    <db:sql><![CDATA[
+                        UPDATE patient_encounters SET
+                            ward     = NULLIF(:ward, ''),
+                            room     = NULLIF(:room, ''),
+                            bed      = NULLIF(:bed, ''),
+                            facility = NULLIF(:facility, '')
+                        WHERE encounter_id     = :encounterId
+                          AND encounter_status = 'OPEN'
+                    ]]></db:sql>
+                    <db:input-parameters><![CDATA[#[{
+                        ward:        vars.parsedHL7.assignedLocation.ward,
+                        room:        vars.parsedHL7.assignedLocation.room,
+                        bed:         vars.parsedHL7.assignedLocation.bed,
+                        facility:    vars.parsedHL7.assignedLocation.facility,
+                        encounterId: vars.encounterId
+                    }]]]></db:input-parameters>
+                </db:update>
+
+                <logger
+                    level="INFO"
+                    doc:name="Log_Transfer_Completed"
+                    doc:id="log-transfer-001"
+                    message='#["PATIENT_TRANSFERRED encounterId=" ++ vars.encounterId ++ " patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+
+            </when>
+
+            <otherwise doc:name="No_Open_Encounter_For_Transfer">
+                <set-variable
+                    variableName="quarantineReason"
+                    value="A02 transfer received but no open encounter found for patient"
+                    doc:name="Set_Quarantine_Reason"
+                    doc:id="set-qr-transfer-001"/>
+                <set-variable variableName="ackCode" value="AE" doc:name="Set_AckCode_AE" doc:id="set-ack-transfer-001"/>
+                <logger
+                    level="WARN"
+                    doc:name="Log_No_Open_Encounter_Transfer"
+                    doc:id="log-no-enc-transfer-001"
+                    message='#["NO_OPEN_ENCOUNTER_TRANSFER patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+                <flow-ref name="quarantine-subflow" doc:name="Quarantine_Transfer_Error" doc:id="qf-transfer-001"/>
+            </otherwise>
+
+        </choice>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         A03 Discharge Subflow
+         Closes the most recent OPEN encounter.
+         Sets discharge_datetime and encounter_status = CLOSED.
+         ========================================================= -->
+    <sub-flow name="discharge-subflow"
+              doc:id="discharge-subflow-001">
+
+        <!-- Find open encounter to close -->
+        <db:select
+            doc:name="Find_Open_Encounter_For_Discharge"
+            doc:id="db-find-enc-discharge-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT encounter_id
+                FROM   patient_encounters
+                WHERE  patient_key     = :patientKey
+                  AND  encounter_status = 'OPEN'
+                ORDER BY admit_datetime DESC
+                LIMIT 1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ patientKey: vars.patientKey }]]]></db:input-parameters>
+        </db:select>
+
+        <choice
+            doc:name="Discharge_Encounter_Router"
+            doc:id="discharge-enc-router-001">
+
+            <when expression="#[sizeOf(payload) > 0]"
+                  doc:name="Open_Encounter_Found_For_Discharge">
+
+                <set-variable
+                    variableName="encounterId"
+                    value="#[payload[0].encounter_id]"
+                    doc:name="Set_Encounter_Id_For_Discharge"
+                    doc:id="set-enc-id-discharge-001"/>
+
+                <db:update
+                    doc:name="Close_Encounter_On_Discharge"
+                    doc:id="db-close-encounter-001"
+                    config-ref="Healthcare_DB_Config">
+                    <db:sql><![CDATA[
+                        UPDATE patient_encounters SET
+                            discharge_datetime = STR_TO_DATE(:dischargeDatetime, '%Y%m%d%H%i%s'),
+                            encounter_status   = 'CLOSED'
+                        WHERE encounter_id     = :encounterId
+                          AND encounter_status = 'OPEN'
+                    ]]></db:sql>
+                    <db:input-parameters><![CDATA[#[{
+                        dischargeDatetime: vars.parsedHL7.eventTimestamp,
+                        encounterId:       vars.encounterId
+                    }]]]></db:input-parameters>
+                </db:update>
+
+                <logger
+                    level="INFO"
+                    doc:name="Log_Discharge_Completed"
+                    doc:id="log-discharge-001"
+                    message='#["ENCOUNTER_CLOSED encounterId=" ++ vars.encounterId ++ " patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+
+            </when>
+
+            <otherwise doc:name="No_Open_Encounter_For_Discharge">
+                <set-variable
+                    variableName="quarantineReason"
+                    value="A03 discharge received but no open encounter found for patient"
+                    doc:name="Set_Quarantine_Reason"
+                    doc:id="set-qr-discharge-001"/>
+                <set-variable variableName="ackCode" value="AE" doc:name="Set_AckCode_AE" doc:id="set-ack-discharge-001"/>
+                <logger
+                    level="WARN"
+                    doc:name="Log_No_Open_Encounter_Discharge"
+                    doc:id="log-no-enc-discharge-001"
+                    message='#["NO_OPEN_ENCOUNTER_DISCHARGE patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+                <flow-ref name="quarantine-subflow" doc:name="Quarantine_Discharge_Error" doc:id="qf-discharge-001"/>
+            </otherwise>
+
+        </choice>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         A08 Update Patient Subflow
+         Updates patient demographics only (no encounter change).
+         ========================================================= -->
+    <sub-flow name="update-patient-subflow"
+              doc:id="update-patient-subflow-001">
+
+        <!-- Re-use patient upsert (will UPDATE since patient exists) -->
+        <flow-ref
+            name="patient-upsert-subflow"
+            doc:name="Upsert_Patient_For_A08"
+            doc:id="upsert-a08-001"/>
+
+        <!-- Retrieve existing encounter_id for queue event -->
+        <db:select
+            doc:name="Get_Latest_Encounter_For_A08"
+            doc:id="db-get-enc-a08-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT encounter_id
+                FROM   patient_encounters
+                WHERE  patient_key = :patientKey
+                ORDER BY admit_datetime DESC
+                LIMIT 1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ patientKey: vars.patientKey }]]]></db:input-parameters>
+        </db:select>
+
+        <set-variable
+            variableName="encounterId"
+            value='#[if (sizeOf(payload) > 0) payload[0].encounter_id else ""]'
+            doc:name="Set_EncounterId_For_A08"
+            doc:id="set-enc-id-a08-001"/>
+
+        <logger
+            level="INFO"
+            doc:name="Log_A08_Update"
+            doc:id="log-a08-001"
+            message='#["PATIENT_DEMOGRAPHICS_UPDATED patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+
+    </sub-flow>
+
+</mule>

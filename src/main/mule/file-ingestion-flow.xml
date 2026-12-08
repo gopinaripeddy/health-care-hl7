@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core  http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/file  http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd">
+
+    <flow name="hl7-file-ingestion-flow"
+          doc:id="file-ingestion-flow-001">
+
+        <file:listener
+            doc:name="Watch_HL7_Inbound_Dir"
+            doc:id="file-listener-001"
+            directory="${hl7.inbound.dir}"
+            recursive="false"
+            moveToDirectory="${hl7.inprocess.dir}"
+            timeBetweenSizeCheck="2000">
+            <scheduling-strategy>
+                <fixed-frequency
+                    frequency="${hl7.poll.frequency}"
+                    timeUnit="MILLISECONDS"/>
+            </scheduling-strategy>
+            <file:matcher
+                filenamePattern="*.hl7"/>
+        </file:listener>
+
+        <set-variable
+            variableName="originalFileName"
+            value="#[attributes.fileName]"
+            doc:name="Save_Original_FileName"
+            doc:id="set-filename-001"/>
+
+        <set-variable
+            variableName="inProcessFilePath"
+            value="#[attributes.path]"
+            doc:name="Save_InProcess_FilePath"
+            doc:id="set-filepath-001"/>
+
+        <set-variable
+            variableName="correlationId"
+            value="#[correlationId]"
+            doc:name="Save_CorrelationId"
+            doc:id="set-correlationid-001"/>
+
+        <logger
+            level="INFO"
+            doc:name="Log_File_Received"
+            doc:id="log-file-received-001"
+            message='#["HL7_FILE_RECEIVED file=" ++ vars.originalFileName ++ " correlationId=" ++ vars.correlationId]'/>
+
+        <flow-ref
+            name="hl7-parse-validate-subflow"
+            doc:name="Ref_Parse_Validate_Subflow"
+            doc:id="ref-parse-validate-001"/>
+
+        <error-handler>
+            <on-error-propagate
+                type="ANY"
+                doc:name="File_Ingestion_Error"
+                doc:id="file-ingestion-err-001"
+                logException="false">
+                <logger
+                    level="ERROR"
+                    doc:name="Log_Ingestion_Error"
+                    doc:id="log-ingestion-err-001"
+                    message='#["FILE_INGESTION_ERROR correlationId=" ++ (vars.correlationId default "UNKNOWN") ++ " file=" ++ (vars.originalFileName default "UNKNOWN") ++ " errorType=" ++ (error.errorType.identifier default "UNKNOWN")]'/>
+                <set-variable
+                    variableName="ackCode"
+                    value="AR"
+                    doc:name="Set_AckCode_AR"
+                    doc:id="set-ack-ingestion-001"/>
+                <set-variable
+                    variableName="quarantineReason"
+                    value='#["File ingestion error: " ++ (error.description default "unknown")]'
+                    doc:name="Set_Quarantine_Reason"
+                    doc:id="set-qr-ingestion-001"/>
+                <flow-ref
+                    name="quarantine-subflow"
+                    doc:name="Quarantine_On_Ingestion_Error"
+                    doc:id="qf-ingestion-001"/>
+                <flow-ref
+                    name="ack-generation-subflow"
+                    doc:name="Write_AR_ACK_On_Ingestion_Error"
+                    doc:id="ack-ingestion-001"/>
+            </on-error-propagate>
+        </error-handler>
+
+    </flow>
+
+</mule>

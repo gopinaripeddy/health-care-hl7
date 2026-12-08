@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core     http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/file     http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+        http://www.mulesoft.org/schema/mule/ee/core  http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <sub-flow name="quarantine-subflow" doc:id="quarantine-subflow-001">
+
+        <set-variable
+            variableName="processingStatus"
+            value='#[if ((vars.processingStatus default "") == "") "REJECTED" else vars.processingStatus]'
+            doc:name="Set_Processing_Status_Rejected"
+            doc:id="set-status-quarantine-001"/>
+
+        <!-- Build reason text -->
+        <ee:transform doc:name="Build_Reason_Text" doc:id="build-reason-001">
+            <ee:message>
+                <ee:set-payload><![CDATA[
+%dw 2.0
+output text/plain
+---
+"HL7 Message Quarantine Report" ++ "\n" ++
+"==============================" ++ "\n" ++
+"File:          " ++ (vars.originalFileName default "UNKNOWN") ++ "\n" ++
+"CorrelationId: " ++ (vars.correlationId default "UNKNOWN") ++ "\n" ++
+"ControlId:     " ++ (vars.messageControlId default "UNKNOWN") ++ "\n" ++
+"EventType:     " ++ (vars.eventType default "UNKNOWN") ++ "\n" ++
+"AckCode:       " ++ (vars.ackCode default "AR") ++ "\n" ++
+"Reason:        " ++ (vars.quarantineReason default "Unknown error") ++ "\n" ++
+"Timestamp:     " ++ (now() as String {format: "yyyy-MM-dd'T'HH:mm:ssXXX"})
+                ]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+
+        <!-- Write reason file to quarantine directory -->
+        <file:write
+            doc:name="Write_Quarantine_Reason_File"
+            doc:id="file-write-reason-001"
+            path='#["${hl7.quarantine.dir}\\" ++ (vars.originalFileName default "unknown") ++ "_reason.txt"]'
+            mode="OVERWRITE"/>
+
+        <logger
+            level="WARN"
+            doc:name="Log_File_Quarantined"
+            doc:id="log-quarantine-001"
+            message='#["FILE_QUARANTINED file=" ++ (vars.originalFileName default "UNKNOWN") ++ " controlId=" ++ (vars.messageControlId default "UNKNOWN") ++ " reason=" ++ (vars.quarantineReason default "unknown") ++ " correlationId=" ++ (vars.correlationId default "UNKNOWN")]'/>
+
+    </sub-flow>
+
+</mule>

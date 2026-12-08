@@ -1,0 +1,79 @@
+#%RAML 1.0
+title: Healthcare HL7 Message Routing API
+description: |
+  Monitoring API for HL7 message processing status.
+  No Protected Health Information (PHI) is exposed through any endpoint.
+  All responses contain only message identifiers, statuses, and counts.
+version: v1
+baseUri: http://localhost:8081/api
+mediaType: application/json
+
+/health:
+  get:
+    displayName: Health Check
+    description: Returns application health status. No PHI.
+    responses:
+      200:
+        body:
+          application/json:
+            example: |
+              {
+                "status": "UP",
+                "application": "healthcare-hl7-routing",
+                "version": "1.0.0"
+              }
+
+/messages:
+  /status:
+    get:
+      displayName: Get Processing Statistics
+      description: Returns message counts grouped by processing status. No PHI.
+      responses:
+        200:
+          body:
+            application/json:
+              example: |
+                {
+                  "statistics": [
+                    { "processingStatus": "SUCCESS",    "count": 42 },
+                    { "processingStatus": "REJECTED",   "count": 3  },
+                    { "processingStatus": "SUPERSEDED", "count": 1  },
+                    { "processingStatus": "DUPLICATE",  "count": 2  }
+                  ],
+                  "total": 48
+                }
+
+  /{controlId}:
+    uriParameters:
+      controlId:
+        type: string
+        description: The HL7 MSH-10 message control identifier
+        example: MSG00000451
+    get:
+      displayName: Get Message Status by Control ID
+      description: |
+        Returns processing status for a message by its control ID.
+        PHI-safe: returns only status, ack code, message type, and timestamps.
+        Does NOT return MRN, patient name, or any other patient demographics.
+      responses:
+        200:
+          body:
+            application/json:
+              example: |
+                {
+                  "controlId": "MSG00000451",
+                  "messageType": "ADT^A01",
+                  "sendingFacility": "CHN_GENERAL",
+                  "processingStatus": "SUCCESS",
+                  "ackCode": "AA",
+                  "receivedAt": "2026-09-11T13:15:06Z",
+                  "correlationId": "a41d7c08-62be-4f93-b5a7-19c2e06fd455"
+                }
+        404:
+          body:
+            application/json:
+              example: |
+                {
+                  "status": "NOT_FOUND",
+                  "message": "No record found for control ID: MSG00000451"
+                }

@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core  http://www.mulesoft.org/schema/mule/core/current/mule.xsd">
+
+    <!-- =========================================================
+         Event Routing Flow
+         Entry point after successful HL7 parsing.
+         1. Duplicate check
+         2. Message ordering check
+         3. Patient upsert
+         4. Route by event type: A01 / A02 / A03 / A08 / unsupported
+         5. Log to hl7_message_log
+         6. Publish to VM queue
+         7. Write AA ACK
+         8. Move file to processed
+         ========================================================= -->
+    <flow name="event-routing-flow"
+          doc:id="event-routing-flow-001">
+
+        <!-- Step 1: Check for duplicate control ID -->
+        <flow-ref
+            name="duplicate-check-subflow"
+            doc:name="Ref_Duplicate_Check"
+            doc:id="ref-dup-check-001"/>
+
+        <choice
+            doc:name="Duplicate_Gate"
+            doc:id="duplicate-gate-001">
+
+            <!-- Duplicate: skip all processing, move to processed -->
+            <when expression="#[vars.isDuplicate == true]"
+                  doc:name="Is_Duplicate">
+                <logger
+                    level="WARN"
+                    doc:name="Log_Duplicate_Halted"
+                    doc:id="log-dup-halted-001"
+                    message='#["DUPLICATE_HALTED no further processing controlId=" ++ vars.messageControlId ++ " file=" ++ (vars.originalFileName default "UNKNOWN")]'/>
+                <!-- Move to processed (already noted in duplicate-check log) -->
+                <set-variable variableName="processingStatus" value="DUPLICATE" doc:name="Set_Status_Duplicate" doc:id="set-dup-status-001"/>
+                <set-variable variableName="ackCode" value="AA" doc:name="Set_AckCode_AA_Dup" doc:id="set-ack-dup-001"/>
+            </when>
+
+            <!-- Not a duplicate: continue processing -->
+            <otherwise doc:name="Not_Duplicate">
+
+                <!-- Step 2: Message ordering check -->
+                <flow-ref
+                    name="message-ordering-subflow"
+                    doc:name="Ref_Message_Ordering"
+                    doc:id="ref-msg-ordering-001"/>
+
+                <choice
+                    doc:name="Ordering_Gate"
+                    doc:id="ordering-gate-001">
+
+                    <!-- Out of order: record as SUPERSEDED -->
+                    <when expression="#[vars.isOutOfOrder == true]"
+                          doc:name="Out_Of_Order">
+                        <flow-ref
+                            name="superseded-subflow"
+                            doc:name="Ref_Superseded_Subflow"
+                            doc:id="ref-superseded-001"/>
+                    </when>
+
+                    <!-- Current message: process normally -->
+                    <otherwise doc:name="Current_Message">
+
+                        <!-- Step 3: Upsert patient record -->
+                        <flow-ref
+                            name="patient-upsert-subflow"
+                            doc:name="Ref_Patient_Upsert"
+                            doc:id="ref-patient-upsert-001"/>
+
+                        <!-- Step 4: Route by event type -->
+                        <choice
+                            doc:name="Event_Type_Router"
+                            doc:id="event-type-router-001">
+
+                            <!-- A01 - Admit -->
+                            <when expression='#[vars.eventType == "A01"]'
+                                  doc:name="A01_Admit">
+                                <flow-ref
+                                    name="admit-subflow"
+                                    doc:name="Ref_Admit_Subflow"
+                                    doc:id="ref-admit-001"/>
+                            </when>
+
+                            <!-- A02 - Transfer -->
+                            <when expression='#[vars.eventType == "A02"]'
+                                  doc:name="A02_Transfer">
+                                <flow-ref
+                                    name="transfer-subflow"
+                                    doc:name="Ref_Transfer_Subflow"
+                                    doc:id="ref-transfer-001"/>
+                            </when>
+
+                            <!-- A03 - Discharge -->
+                            <when expression='#[vars.eventType == "A03"]'
+                                  doc:name="A03_Discharge">
+                                <flow-ref
+                                    name="discharge-subflow"
+                                    doc:name="Ref_Discharge_Subflow"
+                                    doc:id="ref-discharge-001"/>
+                            </when>
+
+                            <!-- A08 - Update Demographics -->
+                            <when expression='#[vars.eventType == "A08"]'
+                                  doc:name="A08_Update">
+                                <flow-ref
+                                    name="update-patient-subflow"
+                                    doc:name="Ref_Update_Patient_Subflow"
+                                    doc:id="ref-update-001"/>
+                            </when>
+
+                            <!-- Unsupported event type: quarantine + AR ACK -->
+                            <otherwise doc:name="Unsupported_Event_Type">
+                                <set-variable
+                                    variableName="quarantineReason"
+                                    value='#["Unsupported event type: " ++ (vars.eventType default "UNKNOWN") ++ " - message quarantined"]'
+                                    doc:name="Set_Quarantine_Reason_Unsupported"
+                                    doc:id="set-qr-unsupported-001"/>
+                                <set-variable
+                                    variableName="ackCode"
+                                    value="AR"
+                                    doc:name="Set_AckCode_AR_Unsupported"
+                                    doc:id="set-ack-unsupported-001"/>
+                                <set-variable
+                                    variableName="processingStatus"
+                                    value="REJECTED"
+                                    doc:name="Set_Status_Rejected"
+                                    doc:id="set-status-rejected-001"/>
+                                <logger
+                                    level="WARN"
+                                    doc:name="Log_Unsupported_Event"
+                                    doc:id="log-unsupported-001"
+                                    message='#["UNSUPPORTED_EVENT_TYPE eventType=" ++ (vars.eventType default "UNKNOWN") ++ " controlId=" ++ vars.messageControlId ++ " file=" ++ (vars.originalFileName default "UNKNOWN")]'/>
+                                <flow-ref
+                                    name="quarantine-subflow"
+                                    doc:name="Quarantine_Unsupported_Event"
+                                    doc:id="qf-unsupported-001"/>
+                                <flow-ref
+                                    name="log-message-subflow"
+                                    doc:name="Log_Unsupported_To_DB"
+                                    doc:id="log-unsupported-db-001"/>
+                                <flow-ref
+                                    name="ack-generation-subflow"
+                                    doc:name="Write_AR_ACK_Unsupported"
+                                    doc:id="ack-unsupported-001"/>
+                            </otherwise>
+
+                        </choice>
+
+                        <!-- Only execute steps 5-7 if NOT already quarantined
+                             (quarantine branch handles its own log + ACK) -->
+                        <choice
+                            doc:name="Post_Processing_Router"
+                            doc:id="post-processing-router-001">
+
+                            <when expression='#[(vars.ackCode default "AA") != "AR" and (vars.processingStatus default "SUCCESS") != "REJECTED"]'
+                                  doc:name="Successful_Processing">
+
+                                <!-- Step 5: Set success status -->
+                                <set-variable
+                                    variableName="processingStatus"
+                                    value="SUCCESS"
+                                    doc:name="Set_Status_Success"
+                                    doc:id="set-status-success-001"/>
+
+                                <set-variable
+                                    variableName="ackCode"
+                                    value='#[vars.ackCode default "AA"]'
+                                    doc:name="Set_AckCode_AA"
+                                    doc:id="set-ack-success-001"/>
+
+                                <!-- Step 5: Log to hl7_message_log -->
+                                <flow-ref
+                                    name="log-message-subflow"
+                                    doc:name="Log_Success_To_DB"
+                                    doc:id="log-success-db-001"/>
+
+                                <!-- Step 6: Publish normalised event to VM queue -->
+                                <flow-ref
+                                    name="queue-publish-subflow"
+                                    doc:name="Ref_Queue_Publish"
+                                    doc:id="ref-queue-publish-001"/>
+
+                                <!-- Step 7: Write AA ACK -->
+                                <set-variable variableName="ackCode" value="AA" doc:name="Set_AckCode_AA_Final" doc:id="set-ack-final-001"/>
+                                <flow-ref
+                                    name="ack-generation-subflow"
+                                    doc:name="Write_AA_ACK"
+                                    doc:id="ack-success-001"/>
+
+                            </when>
+
+                            <otherwise doc:name="Already_Handled_By_Branch">
+                                <!-- quarantine branches already handled log + ACK -->
+                                <logger
+                                    level="DEBUG"
+                                    doc:name="Log_Already_Handled"
+                                    doc:id="log-already-handled-001"
+                                    message='#["Event already handled by routing branch controlId=" ++ vars.messageControlId]'/>
+                            </otherwise>
+
+                        </choice>
+
+                    </otherwise>
+                </choice>
+            </otherwise>
+        </choice>
+
+        <!-- Move file from in-process to processed directory -->
+        <logger
+            level="INFO"
+            doc:name="Log_Processing_Complete"
+            doc:id="log-processing-complete-001"
+            message='#["HL7_PROCESSING_COMPLETE controlId=" ++ vars.messageControlId ++ " status=" ++ (vars.processingStatus default "SUCCESS") ++ " file=" ++ (vars.originalFileName default "UNKNOWN")]'/>
+
+        <error-handler>
+            <on-error-propagate
+                type="ANY"
+                doc:name="Event_Routing_Error"
+                doc:id="event-routing-err-001"
+                logException="false">
+                <logger
+                    level="ERROR"
+                    doc:name="Log_Routing_Error"
+                    doc:id="log-routing-err-001"
+                    message='#["EVENT_ROUTING_ERROR correlationId=" ++ (vars.correlationId default "UNKNOWN") ++ " controlId=" ++ (vars.messageControlId default "UNKNOWN") ++ " errorType=" ++ (error.errorType.identifier default "UNKNOWN")]'/>
+                <set-variable variableName="ackCode" value="AR" doc:name="Set_AckCode_AR" doc:id="set-ack-routing-err-001"/>
+                <set-variable variableName="processingStatus" value="ERROR" doc:name="Set_Status_Error" doc:id="set-status-routing-err-001"/>
+                <set-variable
+                    variableName="quarantineReason"
+                    value='#["Processing error: " ++ (error.description default "unknown")]'
+                    doc:name="Set_Quarantine_Reason"
+                    doc:id="set-qr-routing-err-001"/>
+                <flow-ref name="quarantine-subflow" doc:name="Quarantine_On_Routing_Error" doc:id="qf-routing-err-001"/>
+                <flow-ref name="log-message-subflow" doc:name="Log_Error_To_DB" doc:id="log-routing-err-db-001"/>
+                <flow-ref name="ack-generation-subflow" doc:name="Write_AR_ACK_On_Error" doc:id="ack-routing-err-001"/>
+            </on-error-propagate>
+        </error-handler>
+
+    </flow>
+
+</mule>

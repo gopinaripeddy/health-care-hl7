@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:vm="http://www.mulesoft.org/schema/mule/vm"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core     http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/db       http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+        http://www.mulesoft.org/schema/mule/vm       http://www.mulesoft.org/schema/mule/vm/current/mule-vm.xsd
+        http://www.mulesoft.org/schema/mule/file     http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+        http://www.mulesoft.org/schema/mule/ee/core  http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!-- Externalised Properties -->
+    <configuration-properties
+        doc:name="Config Properties"
+        doc:id="config-props-001"
+        file="config.yaml"/>
+
+    <!-- MySQL Database Configuration -->
+    <db:config
+        name="Healthcare_DB_Config"
+        doc:name="Healthcare DB Config"
+        doc:id="db-config-001">
+        <db:my-sql-connection
+            host="${db.host}"
+            port="${db.port}"
+            user="${db.user}"
+            password="${db.password}"
+            database="${db.name}"/>
+    </db:config>
+
+    <!-- VM Queue Configuration -->
+    <vm:config
+        name="Clinical_Events_Queue"
+        doc:name="Clinical Events Queue"
+        doc:id="vm-config-001">
+        <vm:queues>
+            <vm:queue
+                queueName="clinical-events"
+                queueType="PERSISTENT"/>
+        </vm:queues>
+    </vm:config>
+
+    <!-- File Config for ACK writing -->
+    <file:config
+        name="HL7_File_Write_Config"
+        doc:name="HL7 File Write Config"
+        doc:id="file-write-config-001">
+        <file:connection workingDir="${hl7.outbound.ack.dir}"/>
+    </file:config>
+
+    <!-- =========================================================
+         Global Error Handler - PHI-safe logging only
+         Only valid Mule 4 error types used
+         ========================================================= -->
+    <error-handler
+        name="Global_HL7_Error_Handler"
+        doc:name="Global HL7 Error Handler"
+        doc:id="global-error-handler-001">
+
+        <!-- DB errors -->
+        <on-error-propagate
+            type="DB:CONNECTIVITY"
+            doc:name="DB Connectivity Error"
+            doc:id="err-db-conn-001"
+            logException="false">
+            <logger level="ERROR" doc:name="Log_DB_Error" doc:id="log-db-err-001"
+                message='#["DB_CONNECTIVITY_ERROR correlationId=" ++ (vars.correlationId default "UNKNOWN") ++ " controlId=" ++ (vars.messageControlId default "UNKNOWN")]'/>
+            <set-variable variableName="ackCode" value="AE" doc:name="Set_AckCode_AE" doc:id="set-ack-db-001"/>
+            <set-variable variableName="quarantineReason" value="Database connectivity failure" doc:name="Set_QR" doc:id="set-qr-db-001"/>
+            <flow-ref name="quarantine-subflow" doc:name="Quarantine" doc:id="qf-db-001"/>
+        </on-error-propagate>
+
+        <on-error-propagate
+            type="DB:BAD_SQL_SYNTAX"
+            doc:name="DB SQL Error"
+            doc:id="err-db-sql-001"
+            logException="false">
+            <logger level="ERROR" doc:name="Log_DB_SQL_Error" doc:id="log-db-sql-001"
+                message='#["DB_SQL_ERROR correlationId=" ++ (vars.correlationId default "UNKNOWN") ++ " controlId=" ++ (vars.messageControlId default "UNKNOWN")]'/>
+            <set-variable variableName="ackCode" value="AE" doc:name="Set_AckCode_AE" doc:id="set-ack-sql-001"/>
+            <set-variable variableName="quarantineReason" value="Database SQL error" doc:name="Set_QR" doc:id="set-qr-sql-001"/>
+            <flow-ref name="quarantine-subflow" doc:name="Quarantine" doc:id="qf-sql-001"/>
+        </on-error-propagate>
+
+        <!-- File errors -->
+        <on-error-propagate
+            type="FILE:CONNECTIVITY"
+            doc:name="File Connectivity Error"
+            doc:id="err-file-conn-001"
+            logException="false">
+            <logger level="ERROR" doc:name="Log_File_Error" doc:id="log-file-err-001"
+                message='#["FILE_ERROR correlationId=" ++ (vars.correlationId default "UNKNOWN") ++ " file=" ++ (vars.originalFileName default "UNKNOWN")]'/>
+        </on-error-propagate>
+
+        <!-- Catch-all - handles VM errors and everything else -->
+        <on-error-propagate
+            type="ANY"
+            doc:name="Any Unexpected Error"
+            doc:id="err-any-001"
+            logException="false">
+            <logger level="ERROR" doc:name="Log_Unexpected_Error" doc:id="log-any-err-001"
+                message='#["UNEXPECTED_ERROR correlationId=" ++ (vars.correlationId default "UNKNOWN") ++ " controlId=" ++ (vars.messageControlId default "UNKNOWN") ++ " file=" ++ (vars.originalFileName default "UNKNOWN") ++ " errorType=" ++ (error.errorType.identifier default "UNKNOWN")]'/>
+            <set-variable variableName="ackCode" value="AR" doc:name="Set_AckCode_AR" doc:id="set-ack-any-001"/>
+            <set-variable
+                variableName="quarantineReason"
+                value='#["Unexpected error: " ++ (error.description default "unknown")]'
+                doc:name="Set_Quarantine_Reason"
+                doc:id="set-qr-any-001"/>
+            <flow-ref name="quarantine-subflow" doc:name="Quarantine" doc:id="qf-any-001"/>
+            <flow-ref name="ack-generation-subflow" doc:name="Write_AR_ACK" doc:id="ack-any-001"/>
+        </on-error-propagate>
+
+    </error-handler>
+
+</mule>

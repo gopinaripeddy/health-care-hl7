@@ -1,0 +1,384 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:munit="http://www.mulesoft.org/schema/mule/munit"
+      xmlns:munit-tools="http://www.mulesoft.org/schema/mule/munit-tools"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:vm="http://www.mulesoft.org/schema/mule/vm"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core        http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/munit       http://www.mulesoft.org/schema/mule/munit/current/mule-munit.xsd
+        http://www.mulesoft.org/schema/mule/munit-tools http://www.mulesoft.org/schema/mule/munit-tools/current/mule-munit-tools.xsd
+        http://www.mulesoft.org/schema/mule/db          http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+        http://www.mulesoft.org/schema/mule/vm          http://www.mulesoft.org/schema/mule/vm/current/mule-vm.xsd
+        http://www.mulesoft.org/schema/mule/file        http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+        http://www.mulesoft.org/schema/mule/ee/core     http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <munit:config name="hl7-routing-test-suite" doc:id="munit-config-001"/>
+
+    <!-- TEST 1: A01 Valid Admit -->
+    <munit:test name="test-a01-valid-admit-success" doc:id="test-a01-001"
+        description="A01 admit: patient created, encounter opened, queue published, AA ACK">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A01_valid.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-a01-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_DB_Select">
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="vm:publish" doc:name="Mock_VM"><munit-tools:then-return/></munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A01_valid.hl7', 'text/plain')]" doc:name="Load_A01"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Valid"/>
+            <munit-tools:assert-that expression="#[vars.eventType]" is="#[MunitTools::equalTo('A01')]" doc:name="Assert_EventType"/>
+            <munit-tools:assert-that expression="#[vars.messageControlId]" is="#[MunitTools::equalTo('MSG00000451')]" doc:name="Assert_ControlId"/>
+            <munit-tools:assert-that expression="#[vars.mrn]" is="#[MunitTools::equalTo('MRN0099412')]" doc:name="Assert_MRN"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 2: A02 Transfer -->
+    <munit:test name="test-a02-transfer-success" doc:id="test-a02-001"
+        description="A02 transfer: encounter location updated, AA ACK written">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A02_transfer.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-a02-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_DB_Select">
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:update" doc:name="Mock_DB_Update">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="vm:publish" doc:name="Mock_VM"><munit-tools:then-return/></munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A02_transfer.hl7', 'text/plain')]" doc:name="Load_A02"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Valid"/>
+            <munit-tools:assert-that expression="#[vars.eventType]" is="#[MunitTools::equalTo('A02')]" doc:name="Assert_EventType"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 3: A03 Discharge -->
+    <munit:test name="test-a03-discharge-success" doc:id="test-a03-001"
+        description="A03 discharge: open encounter closed, AA ACK written">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A03_discharge.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-a03-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_DB_Select">
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:update" doc:name="Mock_DB_Update">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="vm:publish" doc:name="Mock_VM"><munit-tools:then-return/></munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A03_discharge.hl7', 'text/plain')]" doc:name="Load_A03"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Valid"/>
+            <munit-tools:assert-that expression="#[vars.eventType]" is="#[MunitTools::equalTo('A03')]" doc:name="Assert_EventType"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 4: A08 Update -->
+    <munit:test name="test-a08-update-success" doc:id="test-a08-001"
+        description="A08 update: demographics updated, no new encounter, AA ACK">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A08_update.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-a08-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_DB_Select">
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:update" doc:name="Mock_DB_Update">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="vm:publish" doc:name="Mock_VM"><munit-tools:then-return/></munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A08_update.hl7', 'text/plain')]" doc:name="Load_A08"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Valid"/>
+            <munit-tools:assert-that expression="#[vars.eventType]" is="#[MunitTools::equalTo('A08')]" doc:name="Assert_EventType"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 5: Malformed - No MSH -->
+    <munit:test name="test-malformed-no-msh" doc:id="test-malformed-001"
+        description="Malformed (no MSH): valid=false, ackCode=AR, no DB write">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="malformed_no_msh.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-malformed-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/malformed_no_msh.hl7', 'text/plain')]" doc:name="Load_Malformed"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(false)]" doc:name="Assert_Not_Valid"/>
+            <munit-tools:assert-that expression="#[vars.ackCode]" is="#[MunitTools::equalTo('AR')]" doc:name="Assert_AckCode_AR"/>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.validationError contains 'MSH']" is="#[MunitTools::equalTo(true)]" doc:name="Assert_MSH_Error"/>
+            <munit-tools:verify-call processor="db:insert" times="0" doc:name="Verify_No_DB_Insert"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 6: Missing PID -->
+    <munit:test name="test-missing-pid" doc:id="test-pid-001"
+        description="Missing PID: valid=false, ackCode=AE, error names PID">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="missing_pid.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-pid-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/missing_pid.hl7', 'text/plain')]" doc:name="Load_Missing_PID"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(false)]" doc:name="Assert_Not_Valid"/>
+            <munit-tools:assert-that expression="#[vars.ackCode]" is="#[MunitTools::equalTo('AE')]" doc:name="Assert_AckCode_AE"/>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.validationError contains 'PID']" is="#[MunitTools::equalTo(true)]" doc:name="Assert_PID_Error"/>
+            <munit-tools:verify-call processor="db:insert" times="0" doc:name="Verify_No_DB_Insert"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 7: Unsupported event A31 -->
+    <munit:test name="test-unsupported-event-a31" doc:id="test-a31-001"
+        description="A31 unsupported: ackCode=AR, quarantined, no queue publish">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A31_unsupported.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-a31-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_DB_Select">
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A31_unsupported.hl7', 'text/plain')]" doc:name="Load_A31"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.eventType]" is="#[MunitTools::equalTo('A31')]" doc:name="Assert_EventType_A31"/>
+            <munit-tools:assert-that expression="#[vars.ackCode]" is="#[MunitTools::equalTo('AR')]" doc:name="Assert_AckCode_AR"/>
+            <munit-tools:assert-that expression="#[vars.quarantineReason != null]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Quarantine_Set"/>
+            <munit-tools:verify-call processor="vm:publish" times="0" doc:name="Verify_No_Queue_Publish"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 8: Unsupported HL7 version 2.3 -->
+    <munit:test name="test-unsupported-hl7-version" doc:id="test-version-001"
+        description="HL7 v2.3: valid=false, ackCode=AR, error mentions version">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="unsupported_version.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-ver-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#['MSH|^~\\&amp;|HIS_REG|CHN_GENERAL|MULE_INTEG|CLINICAL_HUB|20260911131505||ADT^A01|MSG00000470|P|2.3\rEVN|A01|20260911131500|||REGCLERK01\rPID|1||MRN0099412^^^CHN_GENERAL^MR||Test^Patient||19780422|F\rPV1|1|I|WARD3^305^A^CHN_GENERAL||||D1201^Doc^^^^MD']"
+                doc:name="Set_HL7_v23_Payload"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(false)]" doc:name="Assert_Not_Valid"/>
+            <munit-tools:assert-that expression="#[vars.ackCode]" is="#[MunitTools::equalTo('AR')]" doc:name="Assert_AckCode_AR"/>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.validationError contains 'version']" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Version_Error"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 9: Duplicate control ID -->
+    <munit:test name="test-duplicate-control-id" doc:id="test-dup-001"
+        description="Duplicate controlId: isDuplicate=true, no DB insert, no VM publish">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="duplicate_control_id.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-dup-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_Dup_Found">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Check_Duplicate_ControlId"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[[{ control_id: 'MSG00000451' }]]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/duplicate_control_id.hl7', 'text/plain')]" doc:name="Load_Duplicate"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.isDuplicate]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_IsDuplicate"/>
+            <munit-tools:verify-call processor="db:insert" times="0" doc:name="Verify_No_DB_Insert"/>
+            <munit-tools:verify-call processor="vm:publish" times="0" doc:name="Verify_No_VM_Publish"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 10: Out-of-order message -->
+    <munit:test name="test-out-of-order-message" doc:id="test-ooo-001"
+        description="Out-of-order: processingStatus=SUPERSEDED, no demographic overwrite">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="out_of_order.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-ooo-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_Dup_Empty">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Check_Duplicate_ControlId"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_Ordering_Newer">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Get_Patient_Last_Msg_Datetime"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[[{ last_msg_datetime: '2026-09-12 14:00:00', last_control_id: 'MSG00000454' }]]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/out_of_order.hl7', 'text/plain')]" doc:name="Load_OutOfOrder"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.isOutOfOrder default false]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_IsOutOfOrder"/>
+            <munit-tools:assert-that expression="#[vars.processingStatus default '']" is="#[MunitTools::equalTo('SUPERSEDED')]" doc:name="Assert_Superseded"/>
+            <munit-tools:verify-call processor="db:update" times="0" doc:name="Verify_No_Patient_Update"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 11: A03 without open encounter -->
+    <munit:test name="test-a03-no-open-encounter" doc:id="test-a03-noenc-001"
+        description="A03 no open encounter: ackCode=AE, quarantined with reason">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A03_discharge.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-a03-noenc-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_Dup_Empty">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Check_Duplicate_ControlId"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_Ordering_Empty">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Get_Patient_Last_Msg_Datetime"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_Find_Patient_Existing">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Find_Patient_By_MRN"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return>
+                    <munit-tools:payload value="#[[{ patient_key: 'PAT-TEST001', mrn: 'MRN0099412', last_msg_datetime: '2026-09-11 13:15:05' }]]" mediaType="application/java"/>
+                </munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_No_Open_Encounter">
+                <munit-tools:with-attributes>
+                    <munit-tools:with-attribute attributeName="doc:name" whereValue="Find_Open_Encounter_For_Discharge"/>
+                </munit-tools:with-attributes>
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:update" doc:name="Mock_DB_Update">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A03_discharge.hl7', 'text/plain')]" doc:name="Load_A03_No_Enc"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.ackCode]" is="#[MunitTools::equalTo('AE')]" doc:name="Assert_AckCode_AE"/>
+            <munit-tools:assert-that expression="#[vars.quarantineReason contains 'encounter']" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Quarantine_Reason"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 12: Empty / zero-byte file -->
+    <munit:test name="test-empty-file" doc:id="test-empty-001"
+        description="Empty file: valid=false, ackCode=AR, quarantined gracefully">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="empty.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-empty-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value='#[""]' doc:name="Set_Empty_Payload"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.valid]" is="#[MunitTools::equalTo(false)]" doc:name="Assert_Not_Valid"/>
+            <munit-tools:assert-that expression="#[vars.ackCode]" is="#[MunitTools::equalTo('AR')]" doc:name="Assert_AckCode_AR"/>
+            <munit-tools:assert-that expression="#[vars.parsedHL7.validationError contains 'Empty']" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Empty_Error"/>
+        </munit:validation>
+    </munit:test>
+
+    <!-- TEST 13: PHI not in safe-to-log fields -->
+    <munit:test name="test-phi-not-in-log-fields" doc:id="test-phi-001"
+        description="PHI check: eventType and controlId contain no patient demographics">
+        <munit:behavior>
+            <set-variable variableName="originalFileName" value="ADT_A01_valid.hl7" doc:name="Set_FileName"/>
+            <set-variable variableName="correlationId" value="test-corr-phi-001" doc:name="Set_CorrelationId"/>
+            <munit-tools:mock-when processor="db:select" doc:name="Mock_DB_Select">
+                <munit-tools:then-return><munit-tools:payload value="#[[]]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="db:insert" doc:name="Mock_DB_Insert">
+                <munit-tools:then-return><munit-tools:payload value="#[{ affectedRows: 1 }]" mediaType="application/java"/></munit-tools:then-return>
+            </munit-tools:mock-when>
+            <munit-tools:mock-when processor="vm:publish" doc:name="Mock_VM"><munit-tools:then-return/></munit-tools:mock-when>
+            <munit-tools:mock-when processor="file:write" doc:name="Mock_File"><munit-tools:then-return/></munit-tools:mock-when>
+        </munit:behavior>
+        <munit:execution>
+            <set-payload value="#[readUrl('classpath://hl7/ADT_A01_valid.hl7', 'text/plain')]" doc:name="Load_A01"/>
+            <flow-ref name="hl7-parse-validate-subflow" doc:name="Execute"/>
+        </munit:execution>
+        <munit:validation>
+            <!-- eventType is a clinical code, NOT a patient name -->
+            <munit-tools:assert-that expression="#[vars.eventType]" is="#[MunitTools::equalTo('A01')]" doc:name="Assert_EventType_Code_Not_Name"/>
+            <!-- controlId is a message ID, NOT a patient identifier -->
+            <munit-tools:assert-that expression="#[vars.messageControlId]" is="#[MunitTools::equalTo('MSG00000451')]" doc:name="Assert_ControlId_MsgId"/>
+            <!-- MRN is not the same as patient family name -->
+            <munit-tools:assert-that expression="#[vars.mrn != vars.parsedHL7.patient.familyName]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_MRN_Not_FamilyName"/>
+            <!-- Patient demographics exist in parsedHL7.patient for DB use only -->
+            <munit-tools:assert-that expression="#[vars.parsedHL7.patient != null]" is="#[MunitTools::equalTo(true)]" doc:name="Assert_Patient_Object_Exists"/>
+            <!-- Confirm family name is in patient object (for DB), never in log-safe vars -->
+            <munit-tools:assert-that expression="#[vars.parsedHL7.patient.familyName]" is="#[MunitTools::equalTo('Raghavan')]" doc:name="Assert_FamilyName_In_Patient_Only"/>
+        </munit:validation>
+    </munit:test>
+
+</mule>

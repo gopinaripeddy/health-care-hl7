@@ -1,0 +1,31 @@
+hl7:
+  inbound:
+    dir: "C:\\HL7\\inbound"
+  inprocess:
+    dir: "C:\\HL7\\in-process"
+  processed:
+    dir: "C:\\HL7\\processed"
+  quarantine:
+    dir: "C:\\HL7\\quarantine"
+  outbound:
+    ack:
+      dir: "C:\\HL7\\outbound-ack"
+  supported:
+    versions: "2.5,2.6"
+  poll:
+    frequency: "5000"
+
+db:
+  host: "localhost"
+  port: "3306"
+  user: "root"
+  password: "Gopi@123"
+  name: "healthcare_hl7"
+
+http:
+  port: "8081"
+  host: "0.0.0.0"
+
+app:
+  name: "healthcare-hl7-routing"
+  version: "1.0.0"

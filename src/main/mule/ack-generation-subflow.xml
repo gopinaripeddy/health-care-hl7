@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:file="http://www.mulesoft.org/schema/mule/file"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core     http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/file     http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd
+        http://www.mulesoft.org/schema/mule/ee/core  http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <sub-flow name="ack-generation-subflow" doc:id="ack-generation-subflow-001">
+
+        <!-- Build HL7 ACK string -->
+        <ee:transform doc:name="Build_HL7_ACK_Message" doc:id="transform-ack-001">
+            <ee:message>
+                <ee:set-payload><![CDATA[
+%dw 2.0
+output text/plain
+
+var CR = "\r"
+var parsedHL7       = vars.parsedHL7 default {}
+var ackCode         = vars.ackCode default "AA"
+var controlId       = vars.messageControlId default "UNKNOWN"
+var eventType       = vars.eventType default "A01"
+var validationError = vars.validationError default vars.quarantineReason default ""
+var sendingFacility = parsedHL7.sendingFacility default "CHN_GENERAL"
+var sendingApp      = parsedHL7.sendingApp default "HIS_REG"
+var ackControlId    = "ACK" ++ controlId
+var ackTimestamp    = now() as String {format: "yyyyMMddHHmmss"}
+var msgTypeField    = "ACK^" ++ eventType
+var mshSegment      = "MSH|^~\\&|MULE_INTEG|CLINICAL_HUB|" ++ sendingApp ++ "|" ++ sendingFacility ++ "|" ++ ackTimestamp ++ "||" ++ msgTypeField ++ "|" ++ ackControlId ++ "|P|2.5"
+var msaText =
+    if (ackCode == "AA")      "Message processed successfully"
+    else if (ackCode == "AE") (validationError default "Validation failure")
+    else                      (validationError default "Message rejected")
+var msaSegment = "MSA|" ++ ackCode ++ "|" ++ controlId ++ "|" ++ msaText
+var errSegment =
+    if (ackCode == "AE")
+        "ERR|" ++ (
+            if (validationError contains "PID")    "PID^1^3^101^Required field missing"
+            else if (validationError contains "PV1") "PV1^1^1^101^Required segment missing"
+            else if (validationError contains "EVN") "EVN^1^1^101^Required segment missing"
+            else if (validationError contains "MRN") "PID^1^3^101^Required field missing"
+            else "MSH^1^0^101^Validation failure"
+        )
+    else if (ackCode == "AR")
+        "ERR|" ++ (
+            if (validationError contains "version")   "MSH^1^11^200^Unsupported HL7 version"
+            else if (validationError contains "event") "MSH^1^9^200^Unsupported event type"
+            else if (validationError contains "MSH")   "MSH^1^0^102^Malformed message structure"
+            else if (validationError contains "Empty") "MSH^1^0^102^Empty message"
+            else "MSH^1^0^102^Application reject"
+        )
+    else ""
+---
+mshSegment ++ CR ++
+msaSegment ++ CR ++
+(if (ackCode != "AA" and errSegment != "") errSegment ++ CR else "")
+                ]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+
+        <!-- Write ACK file -->
+        <file:write
+            doc:name="Write_ACK_File"
+            doc:id="file-write-ack-001"
+            path='#["${hl7.outbound.ack.dir}\\" ++ "ACK_" ++ (vars.messageControlId default "UNKNOWN") ++ ".hl7"]'
+            mode="OVERWRITE"/>
+
+        <logger
+            level="INFO"
+            doc:name="Log_ACK_Written"
+            doc:id="log-ack-written-001"
+            message='#["ACK_WRITTEN ackCode=" ++ (vars.ackCode default "AA") ++ " controlId=" ++ (vars.messageControlId default "UNKNOWN")]'/>
+
+    </sub-flow>
+
+</mule>

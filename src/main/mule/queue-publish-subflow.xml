@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:vm="http://www.mulesoft.org/schema/mule/vm"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core     http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/vm       http://www.mulesoft.org/schema/mule/vm/current/mule-vm.xsd
+        http://www.mulesoft.org/schema/mule/ee/core  http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!-- =========================================================
+         Queue Publish Subflow
+         Builds and publishes normalised clinical event to VM queue.
+         Publishes exactly once per successfully applied message.
+         Not called for duplicates, superseded, or rejected messages.
+         PHI-safe: queue event contains only identifiers and clinical data.
+         ========================================================= -->
+    <sub-flow name="queue-publish-subflow"
+              doc:id="queue-publish-subflow-001">
+
+        <!-- Build normalised clinical event using externalised DWL -->
+        <ee:transform
+            doc:name="Build_Clinical_Event_Payload"
+            doc:id="transform-queue-event-001">
+            <ee:message>
+                <ee:set-payload resource="dwl/build-queue-event.dwl"/>
+            </ee:message>
+        </ee:transform>
+
+        <!-- Save the queue event for logging (no PHI in this payload) -->
+        <set-variable
+            variableName="clinicalEvent"
+            value="#[payload]"
+            doc:name="Save_Clinical_Event"
+            doc:id="save-clinical-event-001"/>
+
+        <!-- Publish to VM queue -->
+        <vm:publish
+            doc:name="Publish_To_Clinical_Events_Queue"
+            doc:id="vm-publish-001"
+            config-ref="Clinical_Events_Queue"
+            queueName="clinical-events"
+            sendCorrelationId="ALWAYS"/>
+
+        <logger
+            level="INFO"
+            doc:name="Log_Queue_Published"
+            doc:id="log-queue-published-001"
+            message='#["CLINICAL_EVENT_PUBLISHED controlId=" ++ vars.messageControlId ++ " eventType=" ++ (vars.clinicalEvent.eventType default vars.eventType default "UNKNOWN") ++ " correlationId=" ++ vars.correlationId]'/>
+
+    </sub-flow>
+
+</mule>

@@ -1,0 +1,29 @@
+# -----------------------------------------------
+# Mule / Anypoint Studio - healthcare-hl7-routing
+# -----------------------------------------------
+
+# Build output
+target/
+
+# Mule runtime cache
+.mule/
+
+# IDE metadata
+.settings/
+.metadata/
+*.bak_*.log
+*.lock
+*.launch
+.loadpath
+.DS_Store
+
+# Java
+*.class
+*.jar
+*.war
+
+# Eclipse
+.externalToolBuilders/
+
+# Sensitive: DB credentials are in config.yaml
+# Move to secure properties before production deployment

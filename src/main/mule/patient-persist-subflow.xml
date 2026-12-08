@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+        http://www.mulesoft.org/schema/mule/core     http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+        http://www.mulesoft.org/schema/mule/db       http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd
+        http://www.mulesoft.org/schema/mule/ee/core  http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+    <!-- =========================================================
+         Duplicate Check Subflow
+         Checks hl7_message_log for existing control_id.
+         Sets vars.isDuplicate = true/false
+         ========================================================= -->
+    <sub-flow name="duplicate-check-subflow"
+              doc:id="duplicate-check-subflow-001">
+
+        <db:select
+            doc:name="Check_Duplicate_ControlId"
+            doc:id="db-check-duplicate-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT control_id
+                FROM   hl7_message_log
+                WHERE  control_id = :controlId
+                LIMIT  1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ controlId: vars.messageControlId }]]]></db:input-parameters>
+        </db:select>
+
+        <set-variable
+            variableName="isDuplicate"
+            value="#[sizeOf(payload) > 0]"
+            doc:name="Set_isDuplicate_Flag"
+            doc:id="set-is-duplicate-001"/>
+
+        <logger
+            level="INFO"
+            doc:name="Log_Duplicate_Check_Result"
+            doc:id="log-duplicate-check-001"
+            message='#[if (vars.isDuplicate) "DUPLICATE_SKIPPED controlId=" ++ vars.messageControlId ++ " file=" ++ (vars.originalFileName default "UNKNOWN") else "NEW_MESSAGE controlId=" ++ vars.messageControlId]'/>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         Message Ordering Subflow
+         Compares incoming MSH-7 timestamp with stored
+         last_msg_datetime for the patient.
+         Sets vars.isOutOfOrder = true/false
+         ========================================================= -->
+    <sub-flow name="message-ordering-subflow"
+              doc:id="message-ordering-subflow-001">
+
+        <db:select
+            doc:name="Get_Patient_Last_Msg_Datetime"
+            doc:id="db-get-last-msg-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT last_msg_datetime, last_control_id
+                FROM   patients
+                WHERE  mrn = :mrn
+                LIMIT  1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ mrn: vars.mrn }]]]></db:input-parameters>
+        </db:select>
+
+        <ee:transform
+            doc:name="Evaluate_Message_Order"
+            doc:id="transform-msg-order-001">
+            <ee:variables>
+                <ee:set-variable variableName="isOutOfOrder"><![CDATA[
+%dw 2.0
+output application/java
+---
+if (sizeOf(payload) > 0 and payload[0].last_msg_datetime != null)
+    vars.parsedHL7.messageTimestamp < ((payload[0].last_msg_datetime as DateTime
+        default now()) as String {format: "yyyyMMddHHmmss"})
+else
+    false
+                ]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+
+        <logger
+            level="INFO"
+            doc:name="Log_Ordering_Result"
+            doc:id="log-ordering-001"
+            message='#["MSG_ORDERING controlId=" ++ vars.messageControlId ++ " isOutOfOrder=" ++ (vars.isOutOfOrder as String default "false")]'/>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         Patient Upsert Subflow
+         Creates or updates patient record from PID segment data.
+         Sets vars.patientKey
+         ========================================================= -->
+    <sub-flow name="patient-upsert-subflow"
+              doc:id="patient-upsert-subflow-001">
+
+        <!-- Check if patient exists by MRN -->
+        <db:select
+            doc:name="Find_Patient_By_MRN"
+            doc:id="db-find-patient-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                SELECT patient_key, mrn, last_msg_datetime
+                FROM   patients
+                WHERE  mrn = :mrn
+                LIMIT  1
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{ mrn: vars.mrn }]]]></db:input-parameters>
+        </db:select>
+
+        <choice
+            doc:name="Patient_Exists_Router"
+            doc:id="patient-exists-router-001">
+
+            <!-- New patient - INSERT -->
+            <when expression="#[sizeOf(payload) == 0]"
+                  doc:name="New_Patient">
+
+                <!-- Generate patient_key: PAT- + first 9 chars of UUID -->
+                <set-variable
+                    variableName="patientKey"
+                    value='#["PAT-" ++ (uuid() replace "-" with "") as String]'
+                    doc:name="Generate_Patient_Key"
+                    doc:id="gen-patient-key-001"/>
+
+                <db:insert
+                    doc:name="Insert_New_Patient"
+                    doc:id="db-insert-patient-001"
+                    config-ref="Healthcare_DB_Config">
+                    <db:sql><![CDATA[
+                        INSERT INTO patients (
+                            patient_key, mrn, family_name, given_name, middle_name,
+                            date_of_birth, gender, address_line1, city, state,
+                            postal_code, country, contact_phone, marital_status,
+                            last_msg_datetime, last_control_id
+                        ) VALUES (
+                            :patientKey, :mrn, :familyName, :givenName, :middleName,
+                            NULLIF(STR_TO_DATE(:dob, '%Y%m%d'), '0000-00-00'),
+                            NULLIF(:gender, ''),
+                            NULLIF(:addressLine1, ''), NULLIF(:city, ''),
+                            NULLIF(:state, ''), NULLIF(:postalCode, ''),
+                            NULLIF(:country, ''), NULLIF(:phone, ''),
+                            NULLIF(:maritalStatus, ''),
+                            STR_TO_DATE(:msgDateTime, '%Y%m%d%H%i%s'),
+                            :controlId
+                        )
+                    ]]></db:sql>
+                    <db:input-parameters><![CDATA[#[{
+                        patientKey:    vars.patientKey,
+                        mrn:           vars.parsedHL7.mrn,
+                        familyName:    vars.parsedHL7.patient.familyName,
+                        givenName:     vars.parsedHL7.patient.givenName,
+                        middleName:    vars.parsedHL7.patient.middleName,
+                        dob:           vars.parsedHL7.patient.dateOfBirth,
+                        gender:        vars.parsedHL7.patient.gender,
+                        addressLine1:  vars.parsedHL7.patient.addressLine1,
+                        city:          vars.parsedHL7.patient.city,
+                        state:         vars.parsedHL7.patient.state,
+                        postalCode:    vars.parsedHL7.patient.postalCode,
+                        country:       vars.parsedHL7.patient.country,
+                        phone:         vars.parsedHL7.patient.phone,
+                        maritalStatus: vars.parsedHL7.patient.maritalStatus,
+                        msgDateTime:   vars.parsedHL7.messageTimestamp,
+                        controlId:     vars.messageControlId
+                    }]]]></db:input-parameters>
+                </db:insert>
+
+                <logger
+                    level="INFO"
+                    doc:name="Log_Patient_Created"
+                    doc:id="log-patient-created-001"
+                    message='#["PATIENT_CREATED patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+
+            </when>
+
+            <!-- Existing patient - UPDATE demographics -->
+            <otherwise doc:name="Existing_Patient">
+
+                <set-variable
+                    variableName="patientKey"
+                    value="#[payload[0].patient_key]"
+                    doc:name="Set_Existing_Patient_Key"
+                    doc:id="set-existing-pk-001"/>
+
+                <db:update
+                    doc:name="Update_Patient_Demographics"
+                    doc:id="db-update-patient-001"
+                    config-ref="Healthcare_DB_Config">
+                    <db:sql><![CDATA[
+                        UPDATE patients SET
+                            family_name       = :familyName,
+                            given_name        = :givenName,
+                            middle_name       = :middleName,
+                            date_of_birth     = NULLIF(STR_TO_DATE(:dob, '%Y%m%d'), '0000-00-00'),
+                            gender            = NULLIF(:gender, ''),
+                            address_line1     = NULLIF(:addressLine1, ''),
+                            city              = NULLIF(:city, ''),
+                            state             = NULLIF(:state, ''),
+                            postal_code       = NULLIF(:postalCode, ''),
+                            country           = NULLIF(:country, ''),
+                            contact_phone     = NULLIF(:phone, ''),
+                            marital_status    = NULLIF(:maritalStatus, ''),
+                            last_msg_datetime = STR_TO_DATE(:msgDateTime, '%Y%m%d%H%i%s'),
+                            last_control_id   = :controlId
+                        WHERE mrn = :mrn
+                    ]]></db:sql>
+                    <db:input-parameters><![CDATA[#[{
+                        familyName:    vars.parsedHL7.patient.familyName,
+                        givenName:     vars.parsedHL7.patient.givenName,
+                        middleName:    vars.parsedHL7.patient.middleName,
+                        dob:           vars.parsedHL7.patient.dateOfBirth,
+                        gender:        vars.parsedHL7.patient.gender,
+                        addressLine1:  vars.parsedHL7.patient.addressLine1,
+                        city:          vars.parsedHL7.patient.city,
+                        state:         vars.parsedHL7.patient.state,
+                        postalCode:    vars.parsedHL7.patient.postalCode,
+                        country:       vars.parsedHL7.patient.country,
+                        phone:         vars.parsedHL7.patient.phone,
+                        maritalStatus: vars.parsedHL7.patient.maritalStatus,
+                        msgDateTime:   vars.parsedHL7.messageTimestamp,
+                        controlId:     vars.messageControlId,
+                        mrn:           vars.parsedHL7.mrn
+                    }]]]></db:input-parameters>
+                </db:update>
+
+                <logger
+                    level="INFO"
+                    doc:name="Log_Patient_Updated"
+                    doc:id="log-patient-updated-001"
+                    message='#["PATIENT_UPDATED patientKey=" ++ vars.patientKey ++ " controlId=" ++ vars.messageControlId]'/>
+
+            </otherwise>
+        </choice>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         Log Message Subflow
+         Writes one row to hl7_message_log for every message.
+         ========================================================= -->
+    <sub-flow name="log-message-subflow"
+              doc:id="log-message-subflow-001">
+
+        <db:insert
+            doc:name="Insert_Message_Log"
+            doc:id="db-insert-msg-log-001"
+            config-ref="Healthcare_DB_Config">
+            <db:sql><![CDATA[
+                INSERT INTO hl7_message_log (
+                    control_id, file_name, message_type, sending_facility,
+                    msg_datetime, mrn, processing_status, ack_code,
+                    reject_reason, correlation_id
+                ) VALUES (
+                    :controlId, :fileName, :messageType, :sendingFacility,
+                    STR_TO_DATE(:msgDatetime, '%Y%m%d%H%i%s'),
+                    :mrn, :processingStatus, :ackCode,
+                    NULLIF(:rejectReason, ''), :correlationId
+                )
+                ON DUPLICATE KEY UPDATE
+                    processing_status = VALUES(processing_status),
+                    ack_code          = VALUES(ack_code),
+                    reject_reason     = VALUES(reject_reason)
+            ]]></db:sql>
+            <db:input-parameters><![CDATA[#[{
+                controlId:       vars.messageControlId default "UNKNOWN",
+                fileName:        vars.originalFileName default "UNKNOWN",
+                messageType:     vars.parsedHL7.hl7MessageType default "UNKNOWN",
+                sendingFacility: vars.parsedHL7.sendingFacility default "",
+                msgDatetime:     vars.parsedHL7.messageTimestamp default "",
+                mrn:             vars.mrn default "",
+                processingStatus: vars.processingStatus default "SUCCESS",
+                ackCode:         vars.ackCode default "AA",
+                rejectReason:    vars.quarantineReason default "",
+                correlationId:   vars.correlationId default ""
+            }]]]></db:input-parameters>
+        </db:insert>
+
+        <logger
+            level="INFO"
+            doc:name="Log_Message_Logged"
+            doc:id="log-msg-logged-001"
+            message='#["MSG_LOGGED controlId=" ++ (vars.messageControlId default "UNKNOWN") ++ " status=" ++ (vars.processingStatus default "SUCCESS") ++ " ackCode=" ++ (vars.ackCode default "AA")]'/>
+
+    </sub-flow>
+
+    <!-- =========================================================
+         Superseded Flow
+         Records out-of-order messages as SUPERSEDED in log.
+         Does NOT update patient demographics.
+         Does NOT publish to queue.
+         ========================================================= -->
+    <sub-flow name="superseded-subflow"
+              doc:id="superseded-subflow-001">
+
+        <set-variable
+            variableName="processingStatus"
+            value="SUPERSEDED"
+            doc:name="Set_Status_Superseded"
+            doc:id="set-status-superseded-001"/>
+
+        <set-variable
+            variableName="ackCode"
+            value="AE"
+            doc:name="Set_AckCode_AE_Superseded"
+            doc:id="set-ack-superseded-001"/>
+
+        <set-variable
+            variableName="quarantineReason"
+            value='#["Message superseded - incoming timestamp older than stored record for MRN"]'
+            doc:name="Set_Superseded_Reason"
+            doc:id="set-superseded-reason-001"/>
+
+        <logger
+            level="WARN"
+            doc:name="Log_Superseded_Message"
+            doc:id="log-superseded-001"
+            message='#["MSG_SUPERSEDED controlId=" ++ vars.messageControlId ++ " file=" ++ (vars.originalFileName default "UNKNOWN")]'/>
+
+        <flow-ref
+            name="log-message-subflow"
+            doc:name="Log_Superseded_To_DB"
+            doc:id="log-superseded-db-001"/>
+
+        <flow-ref
+            name="ack-generation-subflow"
+            doc:name="Write_AE_ACK_Superseded"
+            doc:id="ack-superseded-001"/>
+
+    </sub-flow>
+
+</mule>
